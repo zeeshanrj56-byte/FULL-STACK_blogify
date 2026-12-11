@@ -1,0 +1,1 @@
+.comment-body{flex:1;min-width:0}.comment-delete{display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:4px 7px;border:1px solid transparent;background:transparent;color:#8c6559;font-size:9px;cursor:pointer}.comment-delete:hover:not(:disabled){border-color:#ead7ce;background:#f8eee9}.comment-delete:disabled{opacity:.55;cursor:wait}

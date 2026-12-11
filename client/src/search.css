@@ -1,0 +1,2 @@
+.nav-search{gap:5px}.nav-search-submit{width:29px;height:29px;flex:0 0 auto;display:grid;place-items:center;border:0;border-radius:3px;background:transparent;color:#64745c;cursor:pointer}.nav-search-submit:hover{background:#e9ebe1;color:#354f40}.nav-search-submit:focus-visible{outline:2px solid #839276;outline-offset:1px}
+.section-actions{display:flex;align-items:center;gap:16px}.clear-search{padding:5px 0;border:0;border-bottom:1px solid #9da891;background:none;color:#5e7258;font-size:9px;cursor:pointer}.clear-search:hover{color:#304c39}
