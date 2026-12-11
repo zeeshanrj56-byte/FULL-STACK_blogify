@@ -1,19 +1,16 @@
 import { Router } from 'express';
 import slugify from 'slugify';
-import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import Post from '../models/Post.js';
+import Upload from '../models/Upload.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
-const uploadsDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '../../uploads');
+const maxImageBytes = 3 * 1024 * 1024;
 const imageTypes = {
-  'image/jpeg': { extension: 'jpg', signature: (bytes) => bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff },
-  'image/png': { extension: 'png', signature: (bytes) => bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
-  'image/webp': { extension: 'webp', signature: (bytes) => bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' },
-  'image/gif': { extension: 'gif', signature: (bytes) => bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(bytes.toString('ascii', 0, 6)) }
+  'image/jpeg': { signature: (bytes) => bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff },
+  'image/png': { signature: (bytes) => bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+  'image/webp': { signature: (bytes) => bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' },
+  'image/gif': { signature: (bytes) => bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(bytes.toString('ascii', 0, 6)) }
 };
 const postFields = 'title slug excerpt content category coverImage author comments createdAt updatedAt';
 const readingTime = (text = '') => Math.max(1, Math.ceil(text.split(/\s+/).filter(Boolean).length / 220));
@@ -26,7 +23,7 @@ function validatePost(post) {
   if (post.excerpt.length < 20 || post.excerpt.length > 240) return 'Excerpt must be between 20 and 240 characters.';
   if (post.content.length < 50 || post.content.length > 30000) return 'Article must be between 50 and 30,000 characters.';
   if (!post.category || post.category.length > 40) return 'Choose a category.';
-  if (post.coverImage && !(/^https:\/\//i.test(post.coverImage) || /^\/uploads\/[a-f0-9-]+\.(?:jpg|png|webp|gif)$/i.test(post.coverImage))) return 'Choose an uploaded image or enter a secure https image URL.';
+  if (post.coverImage && !(/^https:\/\//i.test(post.coverImage) || /^\/uploads\/[a-f0-9]{24}$/i.test(post.coverImage))) return 'Choose an uploaded image or enter a secure https image URL.';
   return null;
 }
 async function uniqueSlug(title, excludeId) {
@@ -82,11 +79,10 @@ router.post('/upload', requireAuth, async (req, res, next) => {
       return res.status(400).json({ message: 'Choose a valid JPEG, PNG, WebP, or GIF image.' });
     }
     const bytes = Buffer.from(data, 'base64');
-    if (!bytes.length || bytes.length > 5 * 1024 * 1024) return res.status(413).json({ message: 'Images must be smaller than 5 MB.' });
+    if (!bytes.length || bytes.length > maxImageBytes) return res.status(413).json({ message: 'Images must be 3 MB or smaller.' });
     if (!imageType.signature(bytes)) return res.status(400).json({ message: 'The selected file does not match its image type.' });
-    const filename = `${randomUUID()}.${imageType.extension}`;
-    await writeFile(resolve(uploadsDirectory, filename), bytes, { flag: 'wx' });
-    res.status(201).json({ url: `/uploads/${filename}` });
+    const upload = await Upload.create({ mimeType, data: bytes });
+    res.status(201).json({ url: `/uploads/${upload._id}` });
   } catch (error) { next(error); }
 });
 
@@ -161,3 +157,7 @@ router.delete('/:id/comments/:commentId', requireAuth, async (req, res, next) =>
 });
 
 export default router;
+
+
+
+

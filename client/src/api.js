@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api');
 const API_ORIGIN = API_URL.replace(/\/api\/?$/, '');
 
 export function mediaUrl(value) {
@@ -15,3 +15,4 @@ export async function api(path, options = {}) {
   if (!response.ok) throw new Error(data.message || 'Something went wrong. Please try again.');
   return data;
 }
+

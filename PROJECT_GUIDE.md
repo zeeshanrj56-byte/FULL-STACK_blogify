@@ -10,7 +10,7 @@ The main technologies are:
 
 - **MongoDB Atlas or local MongoDB** stores users and stories.
 - **Mongoose** defines the database schemas and handles queries.
-- **Express on Node.js** exposes the JSON API and serves uploaded images.
+- **Express on Node.js** exposes the JSON API and image route.
 - **React** renders the pages and manages interactive forms and state.
 - **Vite** serves the client during development and creates its production build.
 - **JWT and bcryptjs** provide signed-in sessions and password hashing.
@@ -25,11 +25,11 @@ flowchart LR
   Browser -->|stores JWT| Token[(browser localStorage)]
   Token -->|Bearer JWT on API requests| API
   API -->|Mongoose models and queries| DB[(MongoDB)]
-  API -->|writes and serves image files| Files[server/uploads]
+  API -->|stores and reads image bytes| Files[(MongoDB uploads)]
   Browser -->|loads /uploads/... images| API
 ```
 
-The browser calls the API base URL configured in `client/src/api.js`. For local development, that defaults to `http://localhost:5000/api`. The API connects to MongoDB before it begins listening on port `5000`; if the database connection fails, the server exits with a connection diagnostic.
+The browser calls the API base URL configured in `client/src/api.js`. For local development, that defaults to `http://localhost:5000/api`; production defaults to the same-origin `/api` path. The local server connects to MongoDB before listening on port `5000`; in Vercel, an Express middleware opens or reuses the MongoDB connection when a request arrives.
 
 The React entry point wraps the app in `BrowserRouter` and `AuthProvider`. `AuthProvider` restores a saved session by calling `/api/auth/me`, then makes the current user and sign-in/sign-out functions available through `useAuth()`.
 
@@ -58,7 +58,8 @@ The client uses React function components and React Router links for navigation.
 │       └── *.css                    # Foundation, pages, interactions, and glass UI
 ├── server/
 │   ├── src/
-│   │   ├── index.js                 # Express setup and MongoDB startup
+│   │   ├── app.js                   # Express app export and request-time DB connection
+│   │   ├── index.js                 # Local Express listener and MongoDB startup
 │   │   ├── firebaseAdmin.js         # Firebase Admin token verification setup
 │   │   ├── routes/
 │   │   │   ├── auth.js              # Registration, login, current user
@@ -66,8 +67,9 @@ The client uses React function components and React Router links for navigation.
 │   │   ├── middleware/auth.js       # JWT verification and user lookup
 │   │   └── models/
 │   │       ├── User.js              # User schema
-│   │       └── Post.js              # Story and embedded comment schemas
-│   ├── uploads/                     # Created automatically for uploaded covers
+│   │       ├── Post.js              # Story and embedded comment schemas
+│   │       └── Upload.js            # Persistent cover image bytes
+
 │   └── .env                         # Local secrets and configuration; do not commit
 ├── README.md                        # Quick setup and API summary
 ├── PLAN.md                          # Build plan and future work
@@ -189,14 +191,13 @@ Comments are subdocuments inside each post document. Each stores its author refe
 
 ## 8. Local image upload flow
 
-1. The Write page accepts JPEG, PNG, WebP, or GIF files, up to 5 MB.
+1. The Write page accepts JPEG, PNG, WebP, or GIF files up to 3 MB.
 2. The browser reads the file and sends its MIME type and base64 content to `POST /api/posts/upload` as JSON.
-3. The API checks the MIME type, decoded size, and file signature bytes. This prevents relying only on a file extension or browser-supplied content type.
-4. The API writes the file under `server/uploads` using a random UUID filename and returns a path such as `/uploads/<uuid>.jpg`.
-5. The editor saves that path in the story. Express serves files from `/uploads`; `mediaUrl()` turns the relative path into an absolute API-origin URL in the client.
+3. The API checks the MIME type, decoded size, and file signature bytes.
+4. The API stores the validated image bytes and MIME type in a MongoDB `Upload` document and returns `/uploads/<object-id>`.
+5. The story stores that URL. Express reads the image document and returns the bytes with the saved content type. `mediaUrl()` keeps the relative URL same-origin in production and prepends the API origin in local development.
 
-The upload directory is local disk storage. A production host must retain that directory across restarts or use persistent/object storage; an ephemeral deployment can lose uploaded covers when the instance is replaced. The JSON body limit is 8 MB to accommodate base64 overhead for allowed images.
-
+MongoDB storage persists images across serverless invocations. The 3 MB file cap leaves room for base64 encoding within Vercel's standard request and response limits. Earlier images saved only in the ignored `server/uploads/` folder are not available in a Vercel deployment and need to be uploaded again.
 ## 9. API reference
 
 All API paths are prefixed with `/api`. Endpoints marked **Auth** require `Authorization: Bearer <JWT>`.
@@ -231,39 +232,26 @@ Express returns JSON error messages. The centralized error middleware logs serve
 
 ## 10. Configuration and deployment
 
-### Server variables (`server/.env`)
+### Environment variables
 
-| Variable | Purpose | Local default |
-| --- | --- | --- |
-| `PORT` | Express listening port | `5000` |
-| `MONGODB_URI` | MongoDB connection URI | `mongodb://127.0.0.1:27017/inkwell` if omitted |
-| `JWT_SECRET` | Signs and verifies sessions | Required; no default |
-| `CLIENT_URL` | Allowed CORS origin for browser app | `http://localhost:5173` |
-| `FIREBASE_PROJECT_ID` | Firebase project ID used to validate ID-token audience and issuer | Required for Google sign-in |
+The backend needs `MONGODB_URI` and `JWT_SECRET`. `CLIENT_URL` sets the allowed browser origin for local or separate-host deployments. Google sign-in also needs `FIREBASE_PROJECT_ID`; the client needs the `VITE_FIREBASE_*` values listed in `client/.env.example`.
 
-### Client variable
+### Vercel Services deployment
 
-`VITE_API_URL` sets the API base used by the browser and should include `/api`, for example `https://api.example.com/api`. If unset, the client calls `http://localhost:5000/api`. The client derives the API origin from this value to load `/uploads/...` assets.
+The root `vercel.json` defines two services:
 
-### Enable Firebase Google sign-in
+- `client`: Vite, rooted at `client/`, publicly receives all paths not matched by the API or uploads rewrites.
+- `server`: Express, rooted at `server/`, using `src/app.js` as the serverless entry point. `/api/*` and `/uploads/*` are routed publicly to this service.
 
-1. In Firebase Console, create or select a project, add a Web app, and enable Google as a provider under Authentication sign-in methods. Add `localhost` and the deployed website host to Authentication's authorized domains.
-2. Copy `client/.env.example` to `client/.env` and fill in the Firebase Web app values for `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, and `VITE_FIREBASE_APP_ID`.
-3. Set `FIREBASE_PROJECT_ID` in `server/.env` to the same project ID used by the Firebase Web app. The API uses Firebase Admin to verify the ID token signature and project claims; this token-verification flow does not need a service-account private key.
-4. Restart both development servers after changing environment files. The Google button appears on sign-in and registration pages; it reports a setup message if either Firebase configuration is missing.
+Vercel Services are currently in Beta. Import the repository with the repository root as the Vercel project root. Add `MONGODB_URI`, `JWT_SECRET`, and `FIREBASE_PROJECT_ID` as server runtime environment variables. For Google sign-in, also configure `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` for Firebase Admin, plus the `VITE_FIREBASE_*` variables for the Vite client build. No `VITE_API_URL` is needed in production because the client calls `/api` on the same domain. Local development still uses `http://localhost:5000/api` by default.
 
-The Firebase Web app configuration is used by the browser. The API verifies Firebase ID tokens before issuing Blogify's own JWT, so the existing protected routes continue to use one session format.
+No service bindings are configured: the browser reaches the backend through the public `/api` and `/uploads` paths, and the server has no server-side request to the client service. The catch-all client rewrite comes last so API and image requests reach Express first.
 
-### Production checklist
+Run `vercel dev` from the repository root to exercise Vercel's local multi-service routing. Normal local development remains `npm run dev`; the Express server can also be started separately with `npm start --prefix server`.
 
-- Build the client with `npm run build`; Vite writes static files to `client/dist`.
-- Deploy the Node server separately or host it alongside the static files.
-- Set production `MONGODB_URI`, a strong unique `JWT_SECRET`, and the exact frontend origin in `CLIENT_URL`.
-- Set `VITE_API_URL` at client build time to the deployed API base ending in `/api`.
-- Ensure the database's IP access list and the server network allow the backend to reach MongoDB Atlas on TCP port 27017.
-- Store uploads on persistent disk or use a durable image/object-storage provider.
-- Use HTTPS for deployed pages and API traffic.
+### Separate frontend/backend hosts
 
+If you deploy the frontend and API as separate projects instead, set `VITE_API_URL` at client build time to the full API base ending with `/api`, and set the server's `CLIENT_URL` to the frontend's exact origin.
 ## 11. MongoDB Atlas connection troubleshooting
 
 The Atlas IP access list controls which server machines may connect to the database. In the screenshot shared during this project, the list displayed two active entries: `0.0.0.0/0` and a specific `/32` address. `0.0.0.0/0` allows all IPv4 sources, so that configuration is not an empty list and ordinarily rules out an IP allowlist rejection. It is broad access; once connection works, replace it with the backend machine's fixed egress IP where possible.
@@ -287,3 +275,9 @@ Do not paste a connection URI containing a real username or password into screen
 ## 12. Current scope and future improvements
 
 The current app covers email/password accounts, story publishing and reading, search, comments, local covers, and author ownership rules. `PLAN.md` lists launch additions such as email verification, password reset, moderation/reporting, durable image storage, automated checks, backups, and production monitoring. Those are not part of the current implementation.
+
+
+
+
+
+
